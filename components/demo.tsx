@@ -1,0 +1,417 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { DemoEvent } from "@/lib/events";
+
+type Agent = { id: string; address: string; usdc: string | null; connected?: boolean };
+type Status =
+  | { configured: false; missing: string[] }
+  | {
+      configured: true;
+      network: string;
+      explorer: string;
+      priceUsdc: string;
+      payMaxUsd: string;
+      payDailyLimitUsd: string;
+      facilitator: string;
+      buyer: Agent;
+      seller: Agent;
+    };
+type Report = {
+  block: number;
+  baseFeeGwei: number;
+  gasPriceGwei: number;
+  blockUtilization: number;
+  transactionsInBlock: number;
+  usdcTransferCostEth: string;
+  verdict: string;
+  recommendation: string;
+};
+
+const short = (value: string, head = 6, tail = 4) =>
+  value.length > head + tail + 1 ? `${value.slice(0, head)}…${value.slice(-tail)}` : value;
+
+export function Demo() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [events, setEvents] = useState<DemoEvent[]>([]);
+  const [running, setRunning] = useState<"seller" | "rogue" | null>(null);
+  const connected = useRef<{ buyer?: boolean; seller?: boolean }>({});
+
+  const refresh = useCallback(async (check = false) => {
+    const next = (await fetch(`/api/status${check ? "?check=1" : ""}`).then((r) => r.json())) as Status;
+    if (next.configured) {
+      // Only the first call checks 1Claw auth; later polls just read balances.
+      if (check) connected.current = { buyer: next.buyer.connected, seller: next.seller.connected };
+      next.buyer.connected = connected.current.buyer;
+      next.seller.connected = connected.current.seller;
+    }
+    setStatus(next);
+  }, []);
+
+  useEffect(() => {
+    refresh(true).catch(() => {});
+    const timer = setInterval(() => refresh().catch(() => {}), 10_000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  async function run(target: "seller" | "rogue") {
+    setRunning(target);
+    setEvents([]);
+    try {
+      const res = await fetch("/api/buyer/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target }),
+      });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        const parsed = lines.filter(Boolean).map((line) => JSON.parse(line) as DemoEvent);
+        if (parsed.length) setEvents((current) => [...current, ...parsed]);
+      }
+    } catch (error) {
+      setEvents((current) => [
+        ...current,
+        { actor: "buyer", kind: "error", title: "Could not reach the buyer agent", detail: String(error), ms: 0 },
+        { actor: "buyer", kind: "done", title: "Stopped", outcome: "error", ms: 0 },
+      ]);
+    } finally {
+      setRunning(null);
+      // Settlement lands in a block or two; read balances now and again shortly after.
+      refresh().catch(() => {});
+      setTimeout(() => refresh().catch(() => {}), 3000);
+    }
+  }
+
+  if (!status) {
+    return <p className="mx-auto max-w-6xl px-6 font-mono text-sm text-muted-foreground">Loading agents…</p>;
+  }
+  if (!status.configured) return <NotConfigured missing={status.missing} />;
+
+  const done = events.find((event) => event.kind === "done");
+
+  return (
+    <>
+      <Section label="01 · The agents">
+        <div className="grid items-stretch gap-4 lg:grid-cols-[1fr_auto_1fr]">
+          <AgentCard
+            role="Buyer agent"
+            blurb="Needs a network report before it transacts. Pays for it through 1Claw Pay."
+            agent={status.buyer}
+            explorer={status.explorer}
+            rows={[
+              ["Max per payment", `$${status.payMaxUsd}`],
+              ["Daily limit", `$${status.payDailyLimitUsd}`],
+              ["May pay", `${short(status.seller.address)} only`],
+            ]}
+          />
+          <Wire price={status.priceUsdc} active={running !== null} />
+          <AgentCard
+            role="Seller agent"
+            blurb="Sells a live Base network report. Gets paid straight into its 1Claw wallet."
+            agent={status.seller}
+            explorer={status.explorer}
+            rows={[
+              ["Endpoint", "GET /api/seller/report"],
+              ["Price", `$${status.priceUsdc} USDC`],
+              ["Settles via", status.facilitator],
+            ]}
+          />
+        </div>
+      </Section>
+
+      <Section label="02 · Run it">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="rounded-lg border border-border bg-card">
+            <div className="flex flex-wrap items-center gap-3 border-b border-border/70 p-5">
+              <button
+                onClick={() => run("seller")}
+                disabled={running !== null}
+                className="inline-flex items-center justify-center rounded-md bg-primary px-6 py-3 font-mono text-sm font-medium uppercase tracking-wide text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {running === "seller" ? "Paying…" : `Buy the report · $${status.priceUsdc}`}
+              </button>
+              <button
+                onClick={() => run("rogue")}
+                disabled={running !== null}
+                className="inline-flex items-center justify-center rounded-md border border-border bg-background px-6 py-3 font-mono text-sm font-medium uppercase tracking-wide transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {running === "rogue" ? "Trying…" : "Try a rogue paywall"}
+              </button>
+            </div>
+            <ol className="divide-y divide-border/60">
+              {events.length === 0 && (
+                <li className="p-5 text-sm leading-relaxed text-muted-foreground">
+                  Every request the two agents make will appear here as it happens: the 402, the call to 1Claw, the
+                  signed payment, the settlement on Base.
+                </li>
+              )}
+              {events
+                .filter((event) => event.kind !== "done")
+                .map((event, index) => (
+                  <EventRow key={index} event={event} />
+                ))}
+            </ol>
+          </div>
+
+          <Outcome done={done} running={running !== null} />
+        </div>
+      </Section>
+
+      <Section label="03 · What just happened">
+        <div className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ["402", "The seller answers an unpaid request with a price, an asset and its wallet address."],
+            ["Prepare", "The buyer forwards those exact bytes to 1Claw. The vault checks caps and the recipient allowlist."],
+            ["Sign", "The vault signs a USDC transfer authorization and hands back one header. The key never leaves."],
+            ["Settle", "The seller verifies the header, settles it on Base, and returns the report."],
+          ].map(([title, text], index) => (
+            <div key={title} className="bg-card p-5">
+              <p className="font-mono text-xs text-muted-foreground">0{index + 1}</p>
+              <p className="mt-2 font-medium">{title}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{text}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+function Section({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <section className="mx-auto max-w-6xl px-6 py-6">
+      <p className="mb-4 font-mono text-xs uppercase tracking-widest text-muted-foreground/70">[ {label} ]</p>
+      {children}
+    </section>
+  );
+}
+
+function AgentCard(props: {
+  role: string;
+  blurb: string;
+  agent: Agent;
+  explorer: string;
+  rows: [string, string][];
+}) {
+  const { agent } = props;
+  return (
+    <div className="flex flex-col rounded-lg border border-border bg-card p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="font-mono text-xs uppercase tracking-widest text-primary">{props.role}</p>
+          <p className="mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">{props.blurb}</p>
+        </div>
+        <span className="flex shrink-0 items-center gap-2 rounded-full border border-border/70 px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              agent.connected === false ? "bg-destructive" : agent.connected ? "bg-emerald-600" : "bg-muted-foreground/40"
+            }`}
+          />
+          {agent.connected === false ? "1Claw auth failed" : agent.connected ? "1Claw connected" : "1Claw"}
+        </span>
+      </div>
+
+      <div className="mt-6">
+        <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">Wallet balance</p>
+        <p className="mt-1 text-4xl font-medium tracking-tight tabular-nums">
+          {agent.usdc === null ? "—" : `$${agent.usdc}`}
+          <span className="ml-2 font-mono text-sm font-normal text-muted-foreground">USDC</span>
+        </p>
+      </div>
+
+      <dl className="mt-6 space-y-2.5 border-t border-border/70 pt-5 text-sm">
+        <Row label="Wallet">
+          <a
+            className="font-mono text-foreground underline decoration-border underline-offset-4 hover:decoration-primary"
+            href={`${props.explorer}/address/${agent.address}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {short(agent.address, 8, 6)}
+          </a>
+        </Row>
+        <Row label="1Claw agent">
+          <span className="font-mono">{short(agent.id, 8, 4)}</span>
+        </Row>
+        {props.rows.map(([label, value]) => (
+          <Row key={label} label={label}>
+            <span className="font-mono">{value}</span>
+          </Row>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate text-right text-[13px]">{children}</dd>
+    </div>
+  );
+}
+
+function Wire({ price, active }: { price: string; active: boolean }) {
+  return (
+    <div className="flex items-center justify-center lg:w-44 lg:flex-col">
+      <div className="relative hidden h-px w-full bg-border lg:block">
+        {active && <span className="wire-dot absolute -top-1 h-2 w-2 -translate-x-1/2 rounded-full bg-signature" />}
+      </div>
+      <span className="my-3 whitespace-nowrap rounded-full border border-border bg-card px-3 py-1.5 font-mono text-xs">
+        ${price} USDC <span className="text-muted-foreground">· x402</span>
+      </span>
+      <div className="hidden h-px w-full bg-border lg:block" />
+    </div>
+  );
+}
+
+const ACTOR: Record<DemoEvent["actor"], { label: string; className: string }> = {
+  buyer: { label: "Buyer", className: "bg-foreground text-background" },
+  seller: { label: "Seller", className: "border border-foreground/25 text-foreground" },
+  rogue: { label: "Rogue", className: "border border-dashed border-destructive/60 text-destructive" },
+  "1claw": { label: "1Claw", className: "bg-accent text-primary" },
+};
+
+function EventRow({ event }: { event: DemoEvent }) {
+  const actor = ACTOR[event.actor];
+  const failed = event.kind === "error";
+  return (
+    <li className={`rise flex gap-4 p-5 ${failed ? "bg-accent/50" : ""}`}>
+      <span
+        className={`mt-0.5 h-fit w-16 shrink-0 rounded px-2 py-1 text-center font-mono text-[11px] uppercase tracking-wide ${actor.className}`}
+      >
+        {actor.label}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className={`text-sm font-medium ${failed ? "text-destructive" : ""}`}>{event.title}</p>
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{event.ms} ms</span>
+        </div>
+        {event.detail &&
+          (event.link ? (
+            <a
+              href={event.link}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 block break-all font-mono text-xs text-primary underline decoration-border underline-offset-4"
+            >
+              {event.detail}
+            </a>
+          ) : (
+            <p className="mt-1 break-words font-mono text-xs leading-relaxed text-muted-foreground">{event.detail}</p>
+          ))}
+        {event.data !== undefined && event.data !== null && (
+          <details className="mt-2">
+            <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-wide text-muted-foreground hover:text-foreground">
+              Payload
+            </summary>
+            <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-relaxed">
+              {JSON.stringify(event.data, null, 2)}
+            </pre>
+          </details>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Outcome({ done, running }: { done?: DemoEvent; running: boolean }) {
+  const frame = "rounded-lg border bg-card p-6 lg:sticky lg:top-24 lg:self-start";
+
+  if (!done) {
+    return (
+      <div className={`${frame} border-border`}>
+        <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Result</p>
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+          {running ? "Waiting on the agents…" : "Nothing bought yet. The report the buyer pays for shows up here."}
+        </p>
+      </div>
+    );
+  }
+
+  if (done.outcome === "paid") {
+    const report = done.data as Report;
+    return (
+      <div className={`${frame} rise border-border`}>
+        <p className="font-mono text-xs uppercase tracking-widest text-primary">Paid · report received</p>
+        <p className="mt-3 text-2xl font-medium tracking-tight">
+          Base is <span className="text-primary">{report.verdict}</span> right now.
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{report.recommendation}</p>
+        <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-border bg-border">
+          {[
+            ["Gas price", `${report.gasPriceGwei} gwei`],
+            ["Base fee", `${report.baseFeeGwei} gwei`],
+            ["Block fullness", `${Math.round(report.blockUtilization * 100)}%`],
+            ["Block", report.block.toLocaleString("en-US")],
+          ].map(([label, value]) => (
+            <div key={label} className="bg-card p-3">
+              <dt className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">{label}</dt>
+              <dd className="mt-1 font-mono text-sm tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {done.link && (
+          <a
+            href={done.link}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-5 inline-flex w-full items-center justify-center rounded-md border border-border bg-background px-5 py-3 font-mono text-sm font-medium uppercase tracking-wide transition-colors hover:bg-muted"
+          >
+            View settlement on BaseScan
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  if (done.outcome === "blocked") {
+    return (
+      <div className={`${frame} rise border-primary/40`}>
+        <p className="font-mono text-xs uppercase tracking-widest text-primary">Refused by 1Claw</p>
+        <p className="mt-3 text-2xl font-medium tracking-tight">No signature. No funds moved.</p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          The vault checked the request against this agent&apos;s payment policy and said no before anything was
+          signed. The reason is in the log. The agent has no key, so there was nothing to talk it out of.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`${frame} rise border-border`}>
+      <p className="font-mono text-xs uppercase tracking-widest text-destructive">Run failed</p>
+      <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+        The last step in the log has the reason. Check that the buyer wallet holds USDC on Base and that{" "}
+        <code className="font-mono text-foreground">npm run bootstrap</code> finished without warnings.
+      </p>
+    </div>
+  );
+}
+
+function NotConfigured({ missing }: { missing: string[] }) {
+  return (
+    <Section label="Setup">
+      <div className="rounded-lg border border-border bg-card p-6">
+        <p className="text-xl font-medium tracking-tight">The agents do not exist yet.</p>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+          Run the bootstrap script with a 1Claw human API key. It registers both agents, gives each a wallet, sets the
+          buyer&apos;s spending limits and writes <code className="font-mono text-foreground">.env.local</code>. Then
+          restart the dev server.
+        </p>
+        <pre className="mt-5 overflow-x-auto rounded-md bg-foreground p-4 font-mono text-sm text-background">
+          npm run bootstrap
+        </pre>
+        <p className="mt-4 font-mono text-xs text-muted-foreground">Missing: {missing.join(", ")}</p>
+      </div>
+    </Section>
+  );
+}

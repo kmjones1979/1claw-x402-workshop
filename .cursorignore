@@ -1,0 +1,7 @@
+# Keep secrets out of Cursor's context and index.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel/
