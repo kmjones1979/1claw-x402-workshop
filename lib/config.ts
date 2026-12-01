@@ -25,6 +25,7 @@ export type DemoConfig = {
   rpcUrl: string;
   facilitatorUrl: string;
   priceUsdc: string;
+  premiumPriceUsdc: string;
   payMaxUsd: string;
   payDailyLimitUsd: string;
   buyer: AgentConfig;
@@ -58,7 +59,8 @@ export function getConfig(): DemoConfig {
       env("FACILITATOR_URL") || "https://facilitator.payai.network"
     ).replace(/\/$/, ""),
     priceUsdc: env("PRICE_USDC") || "0.01",
-    payMaxUsd: env("PAY_MAX_USD") || "0.05",
+    premiumPriceUsdc: env("PREMIUM_PRICE_USDC") || "1.50",
+    payMaxUsd: env("PAY_MAX_USD") || "1.00",
     payDailyLimitUsd: env("PAY_DAILY_LIMIT_USD") || "1.00",
     buyer: {
       id: env("BUYER_AGENT_ID"),

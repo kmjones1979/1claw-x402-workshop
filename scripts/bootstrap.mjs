@@ -28,7 +28,7 @@ const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 // The buyer's leash. Change these and re-run to apply.
 const PRICE_USDC = process.env.PRICE_USDC || "0.01";
-const PAY_MAX_USD = process.env.PAY_MAX_USD || "0.05";
+const PAY_MAX_USD = process.env.PAY_MAX_USD || "1.00";
 const PAY_DAILY_LIMIT_USD = process.env.PAY_DAILY_LIMIT_USD || "1.00";
 
 const args = new Set(process.argv.slice(2).filter((a) => a.startsWith("--")));
@@ -220,8 +220,28 @@ async function enablePay(token, env) {
     pay_require_passkey: false,
     pay_payto_allowlist: [env.SELLER_ADDRESS],
   };
-  const done = () =>
-    ok(`1Claw Pay on: max $${PAY_MAX_USD}/payment, $${PAY_DAILY_LIMIT_USD}/day, may pay ${env.SELLER_ADDRESS} only`);
+  env.PAY_MAX_USD = PAY_MAX_USD;
+  env.PAY_DAILY_LIMIT_USD = PAY_DAILY_LIMIT_USD;
+  const done = (max = PAY_MAX_USD, daily = PAY_DAILY_LIMIT_USD, where = "") => {
+    env.PAY_MAX_USD = max;
+    env.PAY_DAILY_LIMIT_USD = daily;
+    ok(`1Claw Pay on${where}: max $${max}/payment, $${daily}/day, may pay ${env.SELLER_ADDRESS} only`);
+  };
+
+  // Already set up (for example in the dashboard)? Then there is nothing to change.
+  const current = await api("GET", `/v1/agents/${env.BUYER_AGENT_ID}`, { token }).catch(() => ({}));
+  const allowlist = (current.pay_payto_allowlist ?? []).map((a) => String(a).toLowerCase());
+  if (
+    current.pay_enabled === true &&
+    current.pay_require_passkey === false &&
+    allowlist.includes(env.SELLER_ADDRESS.toLowerCase())
+  ) {
+    return done(
+      current.pay_max_usd ?? "no cap",
+      current.pay_daily_limit_usd ?? "no cap",
+      " (already set on 1Claw, left as is)",
+    );
+  }
 
   try {
     await api("PATCH", route, { token, body });
@@ -232,12 +252,32 @@ async function enablePay(token, env) {
 
   // Widening what an agent may spend needs a human to re-authenticate.
   console.log(c.dim("  Letting an agent spend is a widening change, so 1Claw wants you to prove it is you."));
-  const secret =
-    process.env.ONECLAW_STEP_UP ||
-    (await ask("  Authenticator code (6 digits), or account password if you have no 2FA: ", { hidden: true }));
+
+  // A passkey can only be used in a browser on 1claw.co, never from a terminal.
+  // If the account has one, skip the prompt and go straight to the dashboard steps.
+  const usesPasskey =
+    !process.env.ONECLAW_STEP_UP &&
+    (await api("POST", "/v1/auth/reauth/begin", {
+      token,
+      body: { method: "passkey", purpose: "security.agent_pay_guardrails.widen" },
+    }).then(
+      () => true,
+      () => false,
+    ));
+
+  let secret = "";
+  if (usesPasskey) {
+    console.log(c.dim("  Your account uses a passkey, which only works in the browser."));
+  } else {
+    console.log(c.dim("  Sign in with a passkey? Just press Enter."));
+    secret =
+      process.env.ONECLAW_STEP_UP ||
+      (await ask("  Authenticator code (6 digits), or account password if you have no 2FA: ", { hidden: true }));
+  }
   const method = /^\d{6}$/.test(secret) ? "totp" : "password";
 
   try {
+    if (!secret) throw new Error("this step needs your passkey");
     const reauth = await api("POST", "/v1/auth/reauth/complete", {
       token,
       body: { purpose: "security.agent_pay_guardrails.widen", method, password: secret },
@@ -245,17 +285,19 @@ async function enablePay(token, env) {
     await api("PATCH", route, { token, body, headers: { "X-Auth-Confirm": reauth.reauth_token } });
     return done();
   } catch (error) {
-    warn(`Could not turn on 1Claw Pay from here: ${error.message}`);
+    warn(`1Claw Pay is not on yet: ${error.message}`);
     console.log(
       [
         "",
-        "  Finish it in the dashboard (passkey-only accounts have to):",
+        "  Finish it in the dashboard. Saving will ask for your passkey:",
         `    1claw.co -> the buyer agent -> 1Claw Pay (x402) -> Edit, and set:`,
         `      enabled             on`,
         `      per-payment cap     ${PAY_MAX_USD}`,
         `      daily cap           ${PAY_DAILY_LIMIT_USD}`,
         `      require passkey     off`,
         `      recipients          ${env.SELLER_ADDRESS}`,
+        "",
+        "  Everything else is done. Run this script again afterwards if you want it to confirm.",
         "",
       ].join("\n"),
     );
@@ -297,7 +339,12 @@ async function main() {
   step("4. Set the buyer's spending policy");
   await enablePay(token, env);
 
-  Object.assign(env, { PRICE_USDC, PAY_MAX_USD, PAY_DAILY_LIMIT_USD });
+  // enablePay records the caps actually in force; fall back to the intended ones.
+  Object.assign(env, {
+    PRICE_USDC,
+    PAY_MAX_USD: env.PAY_MAX_USD || PAY_MAX_USD,
+    PAY_DAILY_LIMIT_USD: env.PAY_DAILY_LIMIT_USD || PAY_DAILY_LIMIT_USD,
+  });
   writeEnv(env);
   ok(`Wrote ${path.relative(process.cwd(), ENV_FILE) || ".env.local"}`);
 

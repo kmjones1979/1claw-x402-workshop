@@ -32,6 +32,7 @@ export async function GET(request: Request) {
     network: BASE.name,
     explorer: BASE.explorer,
     priceUsdc: config.priceUsdc,
+    premiumPriceUsdc: config.premiumPriceUsdc,
     payMaxUsd: config.payMaxUsd,
     payDailyLimitUsd: config.payDailyLimitUsd,
     facilitator: new URL(config.facilitatorUrl).host,

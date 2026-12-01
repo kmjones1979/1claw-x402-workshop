@@ -9,7 +9,8 @@ import type { DemoEvent } from "@/lib/events";
 
 export async function POST(request: Request) {
   const { target } = (await request.json().catch(() => ({}))) as { target?: string };
-  const path = target === "rogue" ? "/api/rogue/report" : "/api/seller/report";
+  const path =
+    target === "rogue" ? "/api/rogue/report" : target === "premium" ? "/api/seller/premium" : "/api/seller/report";
   const resourceUrl = new URL(request.url).origin + path;
 
   const encoder = new TextEncoder();

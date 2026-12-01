@@ -11,12 +11,14 @@ type Status =
       network: string;
       explorer: string;
       priceUsdc: string;
+      premiumPriceUsdc: string;
       payMaxUsd: string;
       payDailyLimitUsd: string;
       facilitator: string;
       buyer: Agent;
       seller: Agent;
     };
+type Target = "seller" | "premium" | "rogue";
 type Report = {
   block: number;
   baseFeeGwei: number;
@@ -28,13 +30,16 @@ type Report = {
   recommendation: string;
 };
 
+const SECONDARY =
+  "inline-flex items-center justify-center rounded-md border border-border bg-background px-4 py-3 font-mono text-[13px] font-medium uppercase tracking-wide transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+
 const short = (value: string, head = 6, tail = 4) =>
   value.length > head + tail + 1 ? `${value.slice(0, head)}…${value.slice(-tail)}` : value;
 
 export function Demo() {
   const [status, setStatus] = useState<Status | null>(null);
   const [events, setEvents] = useState<DemoEvent[]>([]);
-  const [running, setRunning] = useState<"seller" | "rogue" | null>(null);
+  const [running, setRunning] = useState<Target | null>(null);
   const connected = useRef<{ buyer?: boolean; seller?: boolean }>({});
 
   const refresh = useCallback(async (check = false) => {
@@ -54,7 +59,7 @@ export function Demo() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  async function run(target: "seller" | "rogue") {
+  async function run(target: Target) {
     setRunning(target);
     setEvents([]);
     try {
@@ -119,7 +124,7 @@ export function Demo() {
             explorer={status.explorer}
             rows={[
               ["Endpoint", "GET /api/seller/report"],
-              ["Price", `$${status.priceUsdc} USDC`],
+              ["Price", `$${status.priceUsdc} · premium $${status.premiumPriceUsdc}`],
               ["Settles via", status.facilitator],
             ]}
           />
@@ -133,16 +138,15 @@ export function Demo() {
               <button
                 onClick={() => run("seller")}
                 disabled={running !== null}
-                className="inline-flex items-center justify-center rounded-md bg-primary px-6 py-3 font-mono text-sm font-medium uppercase tracking-wide text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-3 font-mono text-[13px] font-medium uppercase tracking-wide text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {running === "seller" ? "Paying…" : `Buy the report · $${status.priceUsdc}`}
+                {running === "seller" ? "Paying…" : `Buy report · $${status.priceUsdc}`}
               </button>
-              <button
-                onClick={() => run("rogue")}
-                disabled={running !== null}
-                className="inline-flex items-center justify-center rounded-md border border-border bg-background px-6 py-3 font-mono text-sm font-medium uppercase tracking-wide transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {running === "rogue" ? "Trying…" : "Try a rogue paywall"}
+              <button onClick={() => run("premium")} disabled={running !== null} className={SECONDARY}>
+                {running === "premium" ? "Trying…" : `Over limit · $${status.premiumPriceUsdc}`}
+              </button>
+              <button onClick={() => run("rogue")} disabled={running !== null} className={SECONDARY}>
+                {running === "rogue" ? "Trying…" : "Rogue paywall"}
               </button>
             </div>
             <ol className="divide-y divide-border/60">

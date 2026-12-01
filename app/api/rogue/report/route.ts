@@ -1,5 +1,5 @@
-// A paywall nobody approved. Same shape as the seller's, ten times the price,
-// and a recipient that is not on the buyer's allowlist. It exists so the
+// A paywall nobody approved. Same shape as the seller's and well under the
+// buyer's spending limit, but payable to a wallet that is not on its allowlist. It exists so the
 // workshop can show 1Claw refusing to sign.
 
 import { connection } from "next/server";

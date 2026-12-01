@@ -29,7 +29,11 @@ npm run bootstrap
 
 Paste your `1ck_` key when asked. The script creates both agents, gives each a wallet, sets the buyer's spending limits, and writes `.env.local`.
 
-It will also ask for your authenticator code (or your password, if you have no 2FA). 1Claw requires this before an agent is allowed to spend.
+1Claw requires you to prove it is you before an agent is allowed to spend, so the script asks for one more thing:
+
+- **Authenticator app:** type the 6 digit code.
+- **No 2FA:** type your account password.
+- **Passkey:** press Enter. The script prints the settings to enter in the 1Claw dashboard, where saving asks for your passkey.
 
 **3. Fund the buyer**
 
@@ -53,8 +57,9 @@ Open http://localhost:3000.
 
 | Button | What happens |
 | --- | --- |
-| **Buy the report** | The buyer pays the seller $0.01. You see every step, the report, and a link to the transaction. |
-| **Try a rogue paywall** | A different paywall asks for $0.10 to an unapproved wallet. 1Claw refuses to sign. |
+| **Buy report** | The buyer pays the seller $0.01. You see every step, the report, and a link to the transaction. |
+| **Over limit** | The seller's premium report costs $1.50. The buyer's limit is $1.00 per payment, so 1Claw refuses to sign. |
+| **Rogue paywall** | A different paywall asks for $0.10 to a wallet that is not approved. 1Claw refuses to sign. |
 
 ## How it works
 
@@ -68,7 +73,7 @@ The buyer's limits, set by the bootstrap script:
 
 | Limit | Value |
 | --- | --- |
-| Per payment | $0.05 |
+| Per payment | $1.00 |
 | Per day | $1.00 |
 | Allowed recipient | The seller's wallet only |
 
@@ -96,7 +101,7 @@ The buyer's limits, set by the bootstrap script:
 | --- | --- |
 | The page says the agents do not exist | Run `npm run bootstrap`, then restart `npm run dev` |
 | Bootstrap fails on the second agent | Your plan allows only one agent |
-| "pay is not enabled for this agent" | Run `npm run bootstrap` again and complete the authenticator step |
+| "pay is not enabled for this agent" | The spending-policy step did not finish. Run `npm run bootstrap` again, or set it in the dashboard |
 | "A human has to approve this one" | Run `npm run bootstrap` again |
 | Payment rejected for lack of funds | Send USDC on Base to the buyer wallet |
 

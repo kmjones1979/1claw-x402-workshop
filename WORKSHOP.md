@@ -23,16 +23,17 @@ Do these ahead of time. None of them is interesting to watch.
 | 0:00 | Title slide or the app's hero | "Agents are starting to buy things from other agents. The question is who holds the key. Today: nobody in this repo does." |
 | 1:00 | Terminal: `npm run bootstrap`, paste the key | "One human API key. That is the only credential I type today." |
 | 1:30 | Let steps 1 to 3 scroll | "Two agents registered. Each gets a wallet. The keys are generated inside 1Claw and never come back. All I get is an address." |
-| 2:15 | The re-auth prompt: type the authenticator code | "This is the part I like. Letting an agent spend is a widening change, so an API key alone is not enough. A human has to show up." |
-| 2:45 | Point at the step 4 line | "Five cents per payment, a dollar a day, and exactly one wallet it may pay: the seller's." |
+| 2:15 | The re-auth prompt: type the authenticator code (passkey accounts: do this step in the dashboard before the session and re-run bootstrap on stage) | "This is the part I like. Letting an agent spend is a widening change, so an API key alone is not enough. A human has to show up." |
+| 2:45 | Point at the step 4 line | "A dollar per payment, a dollar a day, and exactly one wallet it may pay: the seller's." |
 | 3:15 | `sed 's/ocv_.*/ocv_…/' .env.local` (prints it with the agent keys masked) | "Agent IDs, agent API keys, two addresses. No private key. Grep for one if you like." |
 | 3:45 | `npm run dev`, open the app | "Buyer on the left, seller on the right. Real balances, Base mainnet." |
 | 4:30 | Editor: `app/api/seller/report/route.ts` | "The seller is about forty lines. No payment header: answer 402 with a price. Header present: verify, do the work, settle." |
 | 5:30 | Editor: `lib/oneclaw.ts`, `payPrepare` and `paySign` | "The buyer's whole wallet is two HTTP calls. It forwards the paywall's bytes to the vault untouched. The vault decides." |
-| 6:15 | Click **Buy the report** | Narrate the log as it fills: 402, prepare, policy passed, signed, retry, settled, 200. |
-| 7:00 | Click the transaction hash, show BaseScan; back to the app, balances moved | "One cent, buyer to seller, on mainnet. The agent never saw a key and never paid gas." |
-| 7:45 | Click **Try a rogue paywall** | "Same agent, a different paywall. Ten cents, to a wallet nobody approved." |
-| 8:15 | Point at the refusal, open its Payload | "Refused before anything was signed. A prompt injection can make an agent *want* to pay. It cannot make the vault sign." |
+| 6:15 | Click **Buy report** | Narrate the log as it fills: 402, prepare, policy passed, signed, retry, settled, 200. |
+| 6:50 | Click the transaction hash, show BaseScan; back to the app, balances moved | "One cent, buyer to seller, on mainnet. The agent never saw a key and never paid gas." |
+| 7:30 | Click **Over limit** | "Same seller, approved wallet, but the premium report is $1.50 and the limit is a dollar. Refused. No signature exists." |
+| 8:00 | Click **Rogue paywall** | "Now the amount is fine, ten cents, but the wallet is one nobody approved. Refused again, for a different reason." |
+| 8:30 | Open the refusal's Payload | "A prompt injection can make an agent *want* to pay. It cannot make the vault sign." |
 | 9:00 | Dashboard: the buyer agent's Pay settings and audit trail | "Every one of those calls is here. Caps are here. Turning it off is one switch." |
 | 9:40 | Section 03 on the page | Recap in four words: 402, prepare, sign, settle. |
 | 10:00 | Questions | |
@@ -45,14 +46,14 @@ If you run long, drop the editor stop at 5:30. If you run short, open the `402 P
 | --- | --- |
 | Bootstrap errors | Skip it. Say "I ran this earlier" and show `.env.local` from the rehearsal. |
 | Buy fails for lack of funds | Send $0.25 USDC on Base to the buyer address. It lands in seconds; narrate it. |
-| Buy fails at the facilitator | Show the rogue refusal instead. It only needs 1Claw. Then show a transaction from rehearsal on BaseScan. |
+| Buy fails at the facilitator | Show the two refusals instead. They only need 1Claw. Then show a transaction from rehearsal on BaseScan. |
 | Venue network is dead | Phone hotspot. Keep a screen recording of a rehearsal run as the last resort. |
 
 ## Questions you will probably get
 
 **Where is the private key?** Generated inside 1Claw and stored envelope-encrypted under a KMS-held key (HSM-backed on paid tiers). The agent authenticates with an API key and receives signatures, never key material.
 
-**What if the agent's API key leaks?** The thief gets the same leash the agent had: five cents per payment, a dollar a day, one recipient. Rotate the key or set `pay_enabled: false`.
+**What if the agent's API key leaks?** The thief gets the same leash the agent had: a dollar per payment, a dollar a day, one recipient. Rotate the key or set `pay_enabled: false`.
 
 **Can the agent raise its own limits?** No. Pay settings are human-only, and widening them needs a fresh re-authentication, which you watched happen.
 
