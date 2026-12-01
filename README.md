@@ -84,3 +84,7 @@ Buyer agent                 Seller agent               1Claw vault            Ba
 | `1Claw refused` on the real seller | Daily cap reached, or the seller address changed after `--fresh`. Re-run bootstrap. |
 | `Payment rejected: ...` mentioning funds or balance | Buyer wallet has no USDC on Base. |
 | Bootstrap fails registering the second agent | Plan's agent limit. Free includes one agent. |
+
+## License
+
+MIT. See [LICENSE](./LICENSE). The 1Claw name and logos in `public/brand` are 1Claw trademarks and are not covered by this license.
