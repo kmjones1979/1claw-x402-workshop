@@ -32,7 +32,15 @@ export async function POST(request: Request) {
           detail: error instanceof Error ? error.message : String(error),
           data: fromVault ? error.body : undefined,
         });
-        emit({ actor: "buyer", kind: "done", title: "Stopped", outcome: refused ? "blocked" : "error" });
+        // Pay starts switched off. Only a human can turn it on, which is worth showing.
+        const payOff = refused && /not enabled/i.test(error.message);
+        emit({
+          actor: "buyer",
+          kind: "done",
+          title: "Stopped",
+          outcome: refused ? "blocked" : "error",
+          reason: payOff ? "pay_disabled" : undefined,
+        });
       }
       controller.close();
     },

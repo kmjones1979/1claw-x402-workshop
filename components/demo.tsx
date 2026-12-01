@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { DemoEvent } from "@/lib/events";
 
+type Policy = { enabled: boolean; maxUsd: string | null; dailyUsd: string | null; requirePasskey: boolean; recipients: string[] };
 type Agent = { id: string; address: string; usdc: string | null; connected?: boolean };
 type Status =
   | { configured: false; missing: string[] }
@@ -14,6 +15,7 @@ type Status =
       priceUsdc: string;
       premiumPriceUsdc: string;
       payMaxUsd: string;
+      policy?: Policy | null;
       payDailyLimitUsd: string;
       facilitator: string;
       buyer: Agent;
@@ -43,12 +45,17 @@ export function Demo() {
   const [running, setRunning] = useState<Target | null>(null);
   const [funding, setFunding] = useState<"buyer" | "seller" | null>(null);
   const connected = useRef<{ buyer?: boolean; seller?: boolean }>({});
+  const policy = useRef<Policy | null | undefined>(undefined);
 
   const refresh = useCallback(async (check = false) => {
     const next = (await fetch(`/api/status${check ? "?check=1" : ""}`).then((r) => r.json())) as Status;
     if (next.configured) {
       // Only the first call checks 1Claw auth; later polls just read balances.
-      if (check) connected.current = { buyer: next.buyer.connected, seller: next.seller.connected };
+      if (check) {
+        connected.current = { buyer: next.buyer.connected, seller: next.seller.connected };
+        policy.current = next.policy;
+      }
+      next.policy = policy.current;
       next.buyer.connected = connected.current.buyer;
       next.seller.connected = connected.current.seller;
     }
@@ -59,7 +66,13 @@ export function Demo() {
     refresh(true).catch(() => {});
     // While a QR code is on screen, poll faster so the deposit shows as it lands.
     const timer = setInterval(() => refresh().catch(() => {}), funding ? 3_000 : 10_000);
-    return () => clearInterval(timer);
+    // Coming back from the 1Claw dashboard tab: re-read the policy straight away.
+    const onFocus = () => refresh(true).catch(() => {});
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [refresh, funding]);
 
   async function run(target: Target) {
@@ -92,7 +105,7 @@ export function Demo() {
     } finally {
       setRunning(null);
       // Settlement lands in a block or two; read balances now and again shortly after.
-      refresh().catch(() => {});
+      refresh(true).catch(() => {});
       setTimeout(() => refresh().catch(() => {}), 3000);
     }
   }
@@ -104,6 +117,12 @@ export function Demo() {
 
   const done = events.find((event) => event.kind === "done");
 
+  // With Pay on and no per-payment cap under the premium price, the "over limit"
+  // request would not be refused: it would spend real money. Do not offer it.
+  const live = status.policy;
+  const noCapBelowPremium =
+    !!live && live.enabled && !(live.maxUsd && Number(live.maxUsd) < Number(status.premiumPriceUsdc));
+
   return (
     <>
       <Section label="01 · The agents">
@@ -114,11 +133,7 @@ export function Demo() {
             onFund={() => setFunding("buyer")}
             agent={status.buyer}
             explorer={status.explorer}
-            rows={[
-              ["Max per payment", `$${status.payMaxUsd}`],
-              ["Daily limit", `$${status.payDailyLimitUsd}`],
-              ["May pay", `${short(status.seller.address)} only`],
-            ]}
+            rows={policyRows(status.policy)}
           />
           <Wire price={status.priceUsdc} active={running !== null} />
           <AgentCard
@@ -156,8 +171,17 @@ export function Demo() {
               >
                 {running === "seller" ? "Paying…" : `Buy report · $${status.priceUsdc}`}
               </button>
-              <button onClick={() => run("premium")} disabled={running !== null} className={SECONDARY}>
-                {running === "premium" ? "Trying…" : `Over limit · $${status.premiumPriceUsdc}`}
+              <button
+                onClick={() => run("premium")}
+                disabled={running !== null || noCapBelowPremium}
+                title={noCapBelowPremium ? "Set a per-payment cap below this price first, or this would really pay." : undefined}
+                className={SECONDARY}
+              >
+                {running === "premium"
+                  ? "Trying…"
+                  : noCapBelowPremium
+                    ? "Over limit · set a cap first"
+                    : `Over limit · $${status.premiumPriceUsdc}`}
               </button>
               <button onClick={() => run("rogue")} disabled={running !== null} className={SECONDARY}>
                 {running === "rogue" ? "Trying…" : "Rogue paywall"}
@@ -178,7 +202,11 @@ export function Demo() {
             </ol>
           </div>
 
-          <Outcome done={done} running={running !== null} />
+          <Outcome
+            done={done}
+            running={running !== null}
+            policy={{ max: status.payMaxUsd, daily: status.payDailyLimitUsd, recipient: status.seller.address }}
+          />
         </div>
       </Section>
 
@@ -200,6 +228,26 @@ export function Demo() {
       </Section>
     </>
   );
+}
+
+/** The buyer's limits exactly as 1Claw reports them, so the page never claims a cap that is not set. */
+function policyRows(policy: Policy | null | undefined): [string, string][] {
+  if (!policy) return [["Spending policy", "Set in the 1Claw dashboard"]];
+  if (!policy.enabled) return [["1Claw Pay", "Off: cannot spend"]];
+  const mayPay =
+    policy.recipients.length === 0
+      ? policy.requirePasskey
+        ? "Whoever a human approves"
+        : "No one yet"
+      : policy.recipients.length === 1
+        ? `${short(policy.recipients[0])} only`
+        : `${policy.recipients.length} wallets`;
+  return [
+    ["1Claw Pay", policy.requirePasskey ? "On, passkey per payment" : "On, unattended"],
+    ["Per payment", policy.maxUsd ? `$${policy.maxUsd}` : "No limit"],
+    ["Daily total", policy.dailyUsd ? `$${policy.dailyUsd}` : "No limit"],
+    ["May pay", mayPay],
+  ];
 }
 
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
@@ -434,7 +482,15 @@ function EventRow({ event }: { event: DemoEvent }) {
   );
 }
 
-function Outcome({ done, running }: { done?: DemoEvent; running: boolean }) {
+function Outcome({
+  done,
+  running,
+  policy,
+}: {
+  done?: DemoEvent;
+  running: boolean;
+  policy: { max: string; daily: string; recipient: string };
+}) {
   const frame = "rounded-lg border bg-card p-6 lg:sticky lg:top-24 lg:self-start";
 
   if (!done) {
@@ -480,6 +536,40 @@ function Outcome({ done, running }: { done?: DemoEvent; running: boolean }) {
             View settlement on BaseScan
           </a>
         )}
+      </div>
+    );
+  }
+
+  if (done.reason === "pay_disabled") {
+    return (
+      <div className={`${frame} rise border-primary/40`}>
+        <p className="font-mono text-xs uppercase tracking-widest text-primary">1Claw Pay is off</p>
+        <p className="mt-3 text-2xl font-medium tracking-tight">This agent may not spend yet.</p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          Every agent starts here. It has a wallet, but it cannot switch on its own spending: a human does that,
+          and 1Claw asks for a passkey first.
+        </p>
+        <p className="mt-5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+          In the 1Claw dashboard: Agents → buyer agent → 1Claw Pay (x402)
+        </p>
+        <dl className="mt-2 divide-y divide-border/70 rounded-md border border-border text-sm">
+          {[
+            ["Allow this agent to pay x402 challenges", "on"],
+            ["Per payment (USD)", policy.max],
+            ["Daily total (USD)", policy.daily],
+            ["Require a passkey for each payment", "off"],
+          ].map(([label, value]) => (
+            <div key={label} className="flex items-baseline justify-between gap-4 px-3 py-2">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="font-mono text-[13px]">{value}</dd>
+            </div>
+          ))}
+          <div className="px-3 py-2">
+            <dt className="text-muted-foreground">Allowed recipients (payTo): the seller&apos;s wallet</dt>
+            <dd className="mt-1 select-all break-all font-mono text-[13px]">{policy.recipient}</dd>
+          </div>
+        </dl>
+        <p className="mt-4 text-sm leading-relaxed text-muted-foreground">Save, then press Buy report again.</p>
       </div>
     );
   }

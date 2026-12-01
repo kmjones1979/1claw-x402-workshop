@@ -7,5 +7,7 @@ export type DemoEvent = {
   link?: string;
   data?: unknown;
   outcome?: "paid" | "blocked" | "error";
+  /** Set when the refusal is "1Claw Pay is switched off for this agent". */
+  reason?: "pay_disabled";
   ms: number;
 };

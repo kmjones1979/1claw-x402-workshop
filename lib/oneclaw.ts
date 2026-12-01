@@ -127,3 +127,31 @@ function describeError(status: number, body: unknown): string {
   if (typeof body === "string" && body) return `${status}: ${body.slice(0, 300)}`;
   return `1Claw API returned ${status}`;
 }
+
+export type PayPolicy = {
+  enabled: boolean;
+  maxUsd: string | null;
+  dailyUsd: string | null;
+  requirePasskey: boolean;
+  recipients: string[];
+};
+
+/**
+ * The buyer's payment policy as 1Claw holds it right now, read with the agent's
+ * own token. The agent can see its limits; it cannot change them. Returns null
+ * if 1Claw does not report them to this caller.
+ */
+export async function payPolicy(agent: AgentConfig): Promise<PayPolicy | null> {
+  const token = await agentToken(agent);
+  // Unset caps and an empty allowlist are simply absent from the response.
+  const me = await call<Record<string, unknown>>("GET", `/v1/agents/${agent.id}`, undefined, token);
+  if (!Object.keys(me).some((key) => key.startsWith("pay_"))) return null;
+  const text = (value: unknown) => (value === null || value === undefined || value === "" ? null : String(value));
+  return {
+    enabled: me.pay_enabled === true,
+    maxUsd: text(me.pay_max_usd),
+    dailyUsd: text(me.pay_daily_limit_usd),
+    requirePasskey: me.pay_require_passkey !== false,
+    recipients: Array.isArray(me.pay_payto_allowlist) ? me.pay_payto_allowlist.map(String) : [],
+  };
+}

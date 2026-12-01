@@ -4,7 +4,7 @@
 import { connection } from "next/server";
 import { BASE, getConfig, missingEnv } from "@/lib/config";
 import { usdcBalance } from "@/lib/base";
-import { agentToken } from "@/lib/oneclaw";
+import { agentToken, payPolicy } from "@/lib/oneclaw";
 
 export async function GET(request: Request) {
   await connection(); // answer at request time; never prerender this route
@@ -36,6 +36,8 @@ export async function GET(request: Request) {
     payMaxUsd: config.payMaxUsd,
     payDailyLimitUsd: config.payDailyLimitUsd,
     facilitator: new URL(config.facilitatorUrl).host,
+    // The limits 1Claw is actually enforcing, not the ones this app hopes for.
+    policy: check ? await payPolicy(config.buyer).catch(() => null) : undefined,
     buyer,
     seller,
   });

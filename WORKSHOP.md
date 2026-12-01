@@ -40,6 +40,10 @@ Do these ahead of time. None of them is interesting to watch.
 
 If you run long, drop the editor stop at 5:30. If you run short, open the `402 Payment Required` payload in the log and read the fields aloud.
 
+## Optional opening beat: Pay starts off
+
+If you leave 1Claw Pay switched off on the buyer before the session, the first click on **Buy report** is refused with "pay is not enabled for this agent", and the result panel lists the exact settings to enter. Open the dashboard, enter them, save with your passkey on camera, and click **Buy report** again. It makes the point that an agent cannot grant itself spending power. It adds about a minute, so drop one of the editor stops to make room.
+
 ## If something breaks on stage
 
 | Problem | Recovery |
