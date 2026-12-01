@@ -45,6 +45,8 @@ npm run bootstrap -- --status
 
 You do not need ETH. Gas is paid for you.
 
+Prefer to fund from your phone? Start the app (step 4) and click **Fund** on an agent card. It shows a QR code of the wallet address and the balance updates live.
+
 **4. Start the app**
 
 ```bash

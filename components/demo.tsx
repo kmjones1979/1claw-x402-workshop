@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import type { DemoEvent } from "@/lib/events";
 
 type Agent = { id: string; address: string; usdc: string | null; connected?: boolean };
@@ -40,6 +41,7 @@ export function Demo() {
   const [status, setStatus] = useState<Status | null>(null);
   const [events, setEvents] = useState<DemoEvent[]>([]);
   const [running, setRunning] = useState<Target | null>(null);
+  const [funding, setFunding] = useState<"buyer" | "seller" | null>(null);
   const connected = useRef<{ buyer?: boolean; seller?: boolean }>({});
 
   const refresh = useCallback(async (check = false) => {
@@ -55,9 +57,10 @@ export function Demo() {
 
   useEffect(() => {
     refresh(true).catch(() => {});
-    const timer = setInterval(() => refresh().catch(() => {}), 10_000);
+    // While a QR code is on screen, poll faster so the deposit shows as it lands.
+    const timer = setInterval(() => refresh().catch(() => {}), funding ? 3_000 : 10_000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, funding]);
 
   async function run(target: Target) {
     setRunning(target);
@@ -108,6 +111,7 @@ export function Demo() {
           <AgentCard
             role="Buyer agent"
             blurb="Needs a network report before it transacts. Pays for it through 1Claw Pay."
+            onFund={() => setFunding("buyer")}
             agent={status.buyer}
             explorer={status.explorer}
             rows={[
@@ -120,6 +124,7 @@ export function Demo() {
           <AgentCard
             role="Seller agent"
             blurb="Sells a live Base network report. Gets paid straight into its 1Claw wallet."
+            onFund={() => setFunding("seller")}
             agent={status.seller}
             explorer={status.explorer}
             rows={[
@@ -130,6 +135,15 @@ export function Demo() {
           />
         </div>
       </Section>
+
+      {funding && (
+        <FundDialog
+          role={funding === "buyer" ? "Buyer agent" : "Seller agent"}
+          agent={status[funding]}
+          explorer={status.explorer}
+          onClose={() => setFunding(null)}
+        />
+      )}
 
       <Section label="02 · Run it">
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -203,6 +217,7 @@ function AgentCard(props: {
   agent: Agent;
   explorer: string;
   rows: [string, string][];
+  onFund: () => void;
 }) {
   const { agent } = props;
   return (
@@ -222,12 +237,21 @@ function AgentCard(props: {
         </span>
       </div>
 
-      <div className="mt-6">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">Wallet balance</p>
-        <p className="mt-1 text-4xl font-medium tracking-tight tabular-nums">
-          {agent.usdc === null ? "—" : `$${agent.usdc}`}
-          <span className="ml-2 font-mono text-sm font-normal text-muted-foreground">USDC</span>
-        </p>
+      <div className="mt-6 flex items-end justify-between gap-4">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">Wallet balance</p>
+          <p className="mt-1 text-4xl font-medium tracking-tight tabular-nums">
+            {agent.usdc === null ? "—" : `$${agent.usdc}`}
+            <span className="ml-2 font-mono text-sm font-normal text-muted-foreground">USDC</span>
+          </p>
+        </div>
+        <button
+          onClick={props.onFund}
+          className="inline-flex shrink-0 items-center gap-2 rounded-md border border-border bg-background px-3 py-2 font-mono text-xs font-medium uppercase tracking-wide transition-colors hover:bg-muted"
+        >
+          <QrIcon />
+          Fund
+        </button>
       </div>
 
       <dl className="mt-6 space-y-2.5 border-t border-border/70 pt-5 text-sm">
@@ -250,6 +274,89 @@ function AgentCard(props: {
           </Row>
         ))}
       </dl>
+    </div>
+  );
+}
+
+function QrIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h-3zM20 14v0M14 20v0M20 20v0M17 17h4v4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** A big, scannable QR code of the agent's wallet address, for funding from a phone. */
+function FundDialog(props: { role: string; agent: Agent; explorer: string; onClose: () => void }) {
+  const { agent, onClose } = props;
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function copy() {
+    await navigator.clipboard.writeText(agent.address);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-sm"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Fund the ${props.role.toLowerCase()}`}
+    >
+      <div
+        className="rise w-full max-w-sm rounded-lg border border-border bg-card p-6 shadow-xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="font-mono text-xs uppercase tracking-widest text-primary">Fund the {props.role}</p>
+            <p className="mt-1.5 text-lg font-medium tracking-tight">
+              Send USDC on <span className="text-primary">Base</span>
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="-mr-2 -mt-2 rounded-md p-2 font-mono text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="mt-5 flex justify-center rounded-md border border-border bg-white p-5">
+          <QRCodeSVG value={agent.address} size={248} level="M" bgColor="#ffffff" fgColor="#0a0a0c" />
+        </div>
+
+        <button
+          onClick={copy}
+          className="mt-4 w-full break-all rounded-md bg-muted px-3 py-2.5 text-center font-mono text-xs leading-relaxed transition-colors hover:bg-accent"
+          title="Copy address"
+        >
+          {copied ? "Copied" : agent.address}
+        </button>
+
+        <div className="mt-4 flex items-baseline justify-between border-t border-border/70 pt-4">
+          <span className="text-sm text-muted-foreground">Balance, live</span>
+          <span className="text-2xl font-medium tracking-tight tabular-nums">
+            {agent.usdc === null ? "—" : `$${agent.usdc}`}
+            <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">USDC</span>
+          </span>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          Base network only. USDC sent on another network will not arrive here. No ETH is needed.
+        </p>
+      </div>
     </div>
   );
 }
