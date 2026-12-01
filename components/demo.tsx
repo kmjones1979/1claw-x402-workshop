@@ -312,9 +312,11 @@ function AgentCard(props: {
           >
             {short(agent.address, 8, 6)}
           </a>
+          <CopyButton value={agent.address} label={`Copy ${props.role.toLowerCase()} wallet address`} />
         </Row>
         <Row label="1Claw agent">
           <span className="font-mono">{short(agent.id, 8, 4)}</span>
+          <CopyButton value={agent.id} label={`Copy ${props.role.toLowerCase()} ID`} />
         </Row>
         {props.rows.map(([label, value]) => (
           <Row key={label} label={label}>
@@ -323,6 +325,39 @@ function AgentCard(props: {
         ))}
       </dl>
     </div>
+  );
+}
+
+/** Copies the full value (not the shortened text on screen) and confirms with a tick. */
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <button
+      onClick={copy}
+      aria-label={label}
+      title={copied ? "Copied" : label}
+      className={`ml-2 inline-flex h-6 w-6 items-center justify-center rounded align-middle transition-colors hover:bg-muted ${
+        copied ? "text-emerald-600" : "text-muted-foreground hover:text-foreground"
+      }`}
+    >
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {copied ? (
+          <path d="M20 6 9 17l-5-5" />
+        ) : (
+          <>
+            <rect x="9" y="9" width="12" height="12" rx="2" />
+            <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+          </>
+        )}
+      </svg>
+    </button>
   );
 }
 
